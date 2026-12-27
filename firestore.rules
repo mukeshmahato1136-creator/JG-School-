@@ -1,0 +1,376 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Helper Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    function isValidDateKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function hasValidOwnerAndTimestamps(userId) {
+      return incoming().userId == userId &&
+             isValidTimestamp(incoming().createdAt) &&
+             isValidTimestamp(incoming().updatedAt);
+    }
+
+    function preservesImmutableFields(userId) {
+      return incoming().userId == existing().userId &&
+             incoming().userId == userId &&
+             incoming().createdAt == existing().createdAt &&
+             isValidTimestamp(incoming().updatedAt);
+    }
+
+    // ---- Entity Validation Helpers ----
+    function isValidUserProfile(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.displayName, 1, 80) &&
+             isOptionalString(data, 'email', 160) &&
+             isOptionalString(data, 'studentClass', 30) &&
+             isOptionalString(data, 'section', 15) &&
+             isOptionalString(data, 'rollNumber', 20) &&
+             isOptionalString(data, 'house', 40) &&
+             isOptionalString(data, 'admissionNo', 40) &&
+             isOptionalString(data, 'phone', 25) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttendance(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.studentName, 1, 80) &&
+             isOptionalString(data, 'rollNumber', 20) &&
+             isValidDateKey(data.dateKey) &&
+             isOptionalString(data, 'subject', 60) &&
+             (data.status in ['PRESENT', 'ABSENT', 'LATE', 'EXCUSED']) &&
+             isOptionalString(data, 'note', 300) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidClassStudent(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.name, 1, 80) &&
+             isValidString(data.rollNumber, 1, 20) &&
+             isOptionalString(data, 'studentClass', 30) &&
+             isOptionalString(data, 'section', 15) &&
+             isOptionalString(data, 'guardianPhone', 25) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHomework(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.title, 1, 120) &&
+             isValidString(data.subject, 1, 60) &&
+             isOptionalString(data, 'description', 1000) &&
+             isValidDateKey(data.dueDateKey) &&
+             (data.priority in ['LOW', 'MEDIUM', 'HIGH']) &&
+             data.completed is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidNotice(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.title, 1, 140) &&
+             isValidString(data.body, 1, 2000) &&
+             (data.category in ['GENERAL', 'ACADEMIC', 'EXAM', 'EVENT', 'HOLIDAY']) &&
+             isValidString(data.author, 1, 80) &&
+             isValidDateKey(data.dateKey) &&
+             data.pinned is bool &&
+             data.read is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTimetableSlot(data, userId) {
+      return data.userId == userId &&
+             (data.dayOfWeek in ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']) &&
+             data.periodNumber is int && data.periodNumber >= 1 && data.periodNumber <= 12 &&
+             isValidString(data.subject, 1, 60) &&
+             isOptionalString(data, 'teacherName', 80) &&
+             isValidString(data.startTime, 1, 20) &&
+             isValidString(data.endTime, 1, 20) &&
+             isOptionalString(data, 'room', 30) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExamResult(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.term, 1, 50) &&
+             isValidString(data.subject, 1, 60) &&
+             data.marksObtained is int && data.marksObtained >= 0 && data.marksObtained <= 1000 &&
+             data.maxMarks is int && data.maxMarks >= 1 && data.maxMarks <= 1000 &&
+             data.marksObtained <= data.maxMarks &&
+             isValidString(data.grade, 1, 10) &&
+             isOptionalString(data, 'remark', 240) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeeRecord(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.title, 1, 100) &&
+             isValidString(data.term, 1, 50) &&
+             data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 10000000 &&
+             isValidDateKey(data.dueDateKey) &&
+             (data.status in ['PAID', 'PENDING', 'OVERDUE']) &&
+             isOptionalString(data, 'receiptNo', 50) &&
+             (!('paidDateKey' in data) || data.paidDateKey == null || isValidDateKey(data.paidDateKey)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaveRequest(data, userId) {
+      return data.userId == userId &&
+             (data.leaveType in ['SICK', 'CASUAL', 'FAMILY', 'OTHER']) &&
+             isValidDateKey(data.fromDateKey) &&
+             isValidDateKey(data.toDateKey) &&
+             isValidString(data.reason, 1, 600) &&
+             (data.status in ['PENDING', 'APPROVED', 'REJECTED']) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTeacherContact(data, userId) {
+      return data.userId == userId &&
+             isValidString(data.name, 1, 80) &&
+             isValidString(data.role, 1, 60) &&
+             isOptionalString(data, 'subject', 60) &&
+             isOptionalString(data, 'department', 60) &&
+             isOptionalString(data, 'phone', 25) &&
+             isOptionalString(data, 'room', 30) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- User Profile & Scoped Subcollections ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       hasValidOwnerAndTimestamps(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'studentClass', 'section', 'rollNumber', 'house', 'admissionNo', 'phone', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       preservesImmutableFields(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'studentClass', 'section', 'rollNumber', 'house', 'admissionNo', 'phone', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Attendance records
+      match /attendance/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(recordId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'studentName', 'dateKey', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'studentName', 'rollNumber', 'dateKey', 'subject', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidAttendance(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(recordId) &&
+                         isValidAttendance(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['studentName', 'rollNumber', 'dateKey', 'subject', 'status', 'note', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      // Class roster students
+      match /students/{studentId} {
+        allow get: if isOwner(userId) && isValidId(studentId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(studentId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'rollNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'rollNumber', 'studentClass', 'section', 'guardianPhone', 'createdAt', 'updatedAt']) &&
+                         isValidClassStudent(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(studentId) &&
+                         isValidClassStudent(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'rollNumber', 'studentClass', 'section', 'guardianPhone', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(studentId);
+      }
+
+      // Homework assignments
+      match /homework/{homeworkId} {
+        allow get: if isOwner(userId) && isValidId(homeworkId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(homeworkId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'subject', 'dueDateKey', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'subject', 'description', 'dueDateKey', 'priority', 'completed', 'createdAt', 'updatedAt']) &&
+                         isValidHomework(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(homeworkId) &&
+                         isValidHomework(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'description', 'dueDateKey', 'priority', 'completed', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(homeworkId);
+      }
+
+      // Notices & Circulars
+      match /notices/{noticeId} {
+        allow get: if isOwner(userId) && isValidId(noticeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(noticeId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'body', 'category', 'author', 'dateKey', 'pinned', 'read', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'body', 'category', 'author', 'dateKey', 'pinned', 'read', 'createdAt', 'updatedAt']) &&
+                         isValidNotice(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(noticeId) &&
+                         isValidNotice(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'category', 'author', 'dateKey', 'pinned', 'read', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(noticeId);
+      }
+
+      // Weekly Timetable
+      match /timetable/{slotId} {
+        allow get: if isOwner(userId) && isValidId(slotId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(slotId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'dayOfWeek', 'periodNumber', 'subject', 'startTime', 'endTime', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dayOfWeek', 'periodNumber', 'subject', 'teacherName', 'startTime', 'endTime', 'room', 'createdAt', 'updatedAt']) &&
+                         isValidTimetableSlot(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(slotId) &&
+                         isValidTimetableSlot(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['dayOfWeek', 'periodNumber', 'subject', 'teacherName', 'startTime', 'endTime', 'room', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(slotId);
+      }
+
+      // Exam Results
+      match /exams/{examId} {
+        allow get: if isOwner(userId) && isValidId(examId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(examId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'term', 'subject', 'marksObtained', 'maxMarks', 'grade', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'term', 'subject', 'marksObtained', 'maxMarks', 'grade', 'remark', 'createdAt', 'updatedAt']) &&
+                         isValidExamResult(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(examId) &&
+                         isValidExamResult(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['term', 'subject', 'marksObtained', 'maxMarks', 'grade', 'remark', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(examId);
+      }
+
+      // Fee Records
+      match /fees/{feeId} {
+        allow get: if isOwner(userId) && isValidId(feeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(feeId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'term', 'amountInr', 'dueDateKey', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'term', 'amountInr', 'dueDateKey', 'status', 'receiptNo', 'paidDateKey', 'createdAt', 'updatedAt']) &&
+                         isValidFeeRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(feeId) &&
+                         isValidFeeRecord(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'term', 'amountInr', 'dueDateKey', 'status', 'receiptNo', 'paidDateKey', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(feeId);
+      }
+
+      // Leave Requests
+      match /leaves/{leaveId} {
+        allow get: if isOwner(userId) && isValidId(leaveId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(leaveId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'leaveType', 'fromDateKey', 'toDateKey', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'leaveType', 'fromDateKey', 'toDateKey', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+                         isValidLeaveRequest(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(leaveId) &&
+                         isValidLeaveRequest(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['leaveType', 'fromDateKey', 'toDateKey', 'reason', 'status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(leaveId);
+      }
+
+      // Teacher / Faculty Directory
+      match /teachers/{teacherId} {
+        allow get: if isOwner(userId) && isValidId(teacherId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) && isValidId(teacherId) &&
+                         hasValidOwnerAndTimestamps(userId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'role', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'role', 'subject', 'department', 'phone', 'room', 'createdAt', 'updatedAt']) &&
+                         isValidTeacherContact(incoming(), userId);
+
+        allow update: if isOwner(userId) && isValidId(teacherId) &&
+                         isValidTeacherContact(incoming(), userId) &&
+                         preservesImmutableFields(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'subject', 'department', 'phone', 'room', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(teacherId);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "JG School",
+  "description": "School companion app for attendance tracking, homework assignments, notices, timetable, exam results, fees, and leave requests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

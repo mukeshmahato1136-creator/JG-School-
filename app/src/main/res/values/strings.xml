@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">JG School</string>
+    <string name="tagline">Smart campus companion for attendance, homework &amp; notices</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_attendance">Attendance</string>
+    <string name="nav_homework">Homework</string>
+    <string name="nav_notices">Notices</string>
+    <string name="nav_campus">More</string>
+    <string name="load_sample_data">Load Sample Data</string>
+    <string name="cd_campus_hero">JG School sunlit campus courtyard</string>
+    <string name="cd_auth_banner">School notebook, backpack, and globe illustration</string>
+    <string name="cd_student_avatar">Student profile avatar</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_add">Add new entry</string>
+    <string name="cd_delete">Delete</string>
+    <string name="cd_edit">Edit</string>
+    <string name="cd_pin">Toggle pin</string>
+    <string name="cd_call">Call contact</string>
+    <string name="cd_close">Close</string>
+</resources>
